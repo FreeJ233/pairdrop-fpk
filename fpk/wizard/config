@@ -1,0 +1,12 @@
+[
+  {
+    "stepTitle": "PairDrop 运行设置",
+    "items": [
+      {
+        "type": "tips",
+        "label": "提示",
+        "helpText": "PairDrop 的服务端口固定为 3000。默认配置即可在同一局域网内使用；如需跨网络或 WebRTC 受阻时回退到 WebSocket 中转，可在配置目录 /var/apps/pairdrop/etc 下新建 pairdrop.env 并写入 WS_FALLBACK=true（也可设置 RATE_LIMIT=true、RTC_CONFIG=<rtc_config.json 路径>、DEBUG_MODE=true、IPV6_LOCALIZE=1 等），改完在应用中心重启应用生效。"
+      }
+    ]
+  }
+]
