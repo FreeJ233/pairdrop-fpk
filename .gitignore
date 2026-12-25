@@ -1,0 +1,11 @@
+*.fpk
+*.fpk.sha256
+*.deb
+*.tar.gz
+*.tar.xz
+release-notes.md
+.DS_Store
+__pycache__/
+# 构建时生成的产物（不提交）
+fpk/app/bin/node
+fpk/app/pairdrop/
