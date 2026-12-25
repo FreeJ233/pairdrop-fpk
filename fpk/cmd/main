@@ -1,0 +1,117 @@
+#!/bin/bash
+
+NODE="${TRIM_APPDEST}/bin/node"
+APP_DIR="${TRIM_APPDEST}/pairdrop"
+CONF_DIR="${TRIM_PKGETC}"
+LOG_FILE="${TRIM_PKGVAR}/info.log"
+PID_FILE="${TRIM_PKGVAR}/app.pid"
+PORT=3000
+
+mkdir -p "${CONF_DIR}" "${TRIM_PKGVAR}"
+
+log_msg() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"
+}
+
+pid_alive() {
+    local pid="$1"
+    [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null
+}
+
+status() {
+    if [ -f "${PID_FILE}" ]; then
+        local pid
+        pid="$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')"
+        if pid_alive "${pid}"; then
+            return 0
+        fi
+        rm -f "${PID_FILE}"
+    fi
+    return 1
+}
+
+load_env() {
+    export NODE_ENV=production
+    export WS_FALLBACK=false
+    export RATE_LIMIT=false
+    export DEBUG_MODE=false
+    # 可选：用户在 ${CONF_DIR}/pairdrop.env 里覆盖 WS_FALLBACK / RATE_LIMIT / RTC_CONFIG / DEBUG_MODE / IPV6_LOCALIZE
+    if [ -f "${CONF_DIR}/pairdrop.env" ]; then
+        # shellcheck disable=SC1090
+        . "${CONF_DIR}/pairdrop.env"
+    fi
+    # 服务端口固定为 3000（与 manifest / 桌面入口保持一致），env 文件中的 PORT 设置会被忽略
+    export PORT=3000
+}
+
+start_process() {
+    if status; then
+        return 0
+    fi
+
+    if [ ! -x "${NODE}" ]; then
+        echo "找不到 Node.js 运行时：${NODE}" > "${TRIM_TEMP_LOGFILE}"
+        return 1
+    fi
+
+    if [ ! -f "${APP_DIR}/server/index.js" ]; then
+        echo "找不到 PairDrop 程序文件：${APP_DIR}/server/index.js" > "${TRIM_TEMP_LOGFILE}"
+        return 1
+    fi
+
+    load_env
+    log_msg "Starting PairDrop (app: ${APP_DIR}, port: ${PORT}) ..."
+    cd "${APP_DIR}" || return 1
+    nohup "${NODE}" "${APP_DIR}/server/index.js" >> "${LOG_FILE}" 2>&1 &
+    local pid=$!
+    printf "%s" "${pid}" > "${PID_FILE}"
+
+    sleep 1
+    if ! pid_alive "${pid}"; then
+        rm -f "${PID_FILE}"
+        echo "PairDrop 启动失败，请查看日志：${LOG_FILE}" > "${TRIM_TEMP_LOGFILE}"
+        return 1
+    fi
+    return 0
+}
+
+stop_process() {
+    if [ -f "${PID_FILE}" ]; then
+        local pid
+        pid="$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')"
+        if pid_alive "${pid}"; then
+            log_msg "Stopping PairDrop (pid=${pid}) ..."
+            kill -TERM "${pid}" >> "${LOG_FILE}" 2>&1
+            local count=0
+            while pid_alive "${pid}" && [ "${count}" -lt 10 ]; do
+                sleep 1
+                count=$((count + 1))
+            done
+            if pid_alive "${pid}"; then
+                kill -KILL "${pid}" >> "${LOG_FILE}" 2>&1
+                sleep 1
+            fi
+        fi
+        rm -f "${PID_FILE}"
+    fi
+    return 0
+}
+
+case "$1" in
+    start)
+        start_process
+        ;;
+    stop)
+        stop_process
+        ;;
+    status)
+        if status; then
+            exit 0
+        else
+            exit 3
+        fi
+        ;;
+    *)
+        exit 1
+        ;;
+esac
