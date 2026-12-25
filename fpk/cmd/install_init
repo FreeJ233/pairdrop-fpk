@@ -1,0 +1,4 @@
+#!/bin/bash
+
+echo "PairDrop install_init: arch=$(uname -m), kernel=$(uname -r)" >> "${TRIM_PKGVAR}/info.log" 2>/dev/null || true
+exit 0
