@@ -1,0 +1,8 @@
+#!/bin/bash
+
+mkdir -p "${TRIM_PKGETC}" "${TRIM_PKGVAR}"
+chmod 755 "${TRIM_APPDEST}/bin/node" 2>/dev/null || true
+if [ -f "${TRIM_APPDEST}/share/pairdrop.env.example" ] && [ ! -f "${TRIM_PKGETC}/pairdrop.env.example" ]; then
+    cp -f "${TRIM_APPDEST}/share/pairdrop.env.example" "${TRIM_PKGETC}/pairdrop.env.example"
+fi
+exit 0
