@@ -18,7 +18,7 @@
 - 内置官方 **Node.js v24.24.0** Linux 运行时（arm64 / x64 各一份），不依赖 fnOS 系统里的 Node.js；官方 Node 二进制需要 glibc ≥ 2.28（fnOS 1.2.1202 为 Debian 12 / glibc 2.36）。
 - 默认 Web 端口：`3000`（与 fnOS 管理端口 5666/5667 不冲突）。
 - PairDrop 生产依赖全部是纯 JS，无原生模块，arm/x86 共用同一份 `node_modules`。
-- 文件传输通过 **WebRTC 在设备之间点对点直连**，不经过 NAS 存储，NAS 只负责提供网页与 WebSocket 信令（同 daed 的端口 `2023` 不同，本包占用 `3000`）。
+- 文件传输通过 **WebRTC 在设备之间点对点直连**，不经过 NAS 存储，NAS 只负责提供网页与 WebSocket 信令（本包占用 `3000`）。
 
 ## 仓库结构
 
