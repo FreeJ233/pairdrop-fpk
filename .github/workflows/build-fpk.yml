@@ -1,0 +1,175 @@
+name: Build PairDrop FPK for fnOS
+
+on:
+  # 每天 UTC 22:00（北京时间 06:00）自动检测 schlagmichdoch/PairDrop 是否发布新版本
+  schedule:
+    - cron: '0 22 * * *'
+  workflow_dispatch:
+    inputs:
+      pairdrop_version:
+        description: '上游 PairDrop 版本 tag（例如 v1.11.5）；留空 = 自动检测最新版本，有新版本才构建'
+        required: false
+        default: ''
+        type: string
+      create_release:
+        description: '手动触发时是否创建 GitHub Release 并附带 .fpk'
+        required: false
+        default: true
+        type: boolean
+  push:
+    tags:
+      - 'v*'
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pairdrop-fpk-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: v24.24.0
+
+jobs:
+  detect:
+    name: 检测上游版本
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.detect.outputs.version }}
+      pkg_version: ${{ steps.detect.outputs.pkg_version }}
+      should_build: ${{ steps.detect.outputs.should_build }}
+      is_new: ${{ steps.detect.outputs.is_new }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Detect PairDrop version
+        id: detect
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REQUESTED_VERSION: ${{ inputs.pairdrop_version }}
+        run: python3 scripts/check_update.py
+
+  build:
+    name: Build ${{ matrix.platform }} (${{ matrix.arch }})
+    needs: detect
+    if: needs.detect.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            platform: arm
+          - arch: x86_64
+            platform: x86
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js (for npm ci)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Prepare signing material
+        id: fnpack
+        env:
+          FNPACK_KEY_B64: ${{ secrets.FNPACK_KEY_B64 }}
+          FNPACK_CERT_B64: ${{ secrets.FNPACK_CERT_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -n "${FNPACK_KEY_B64:-}" ] && [ -n "${FNPACK_CERT_B64:-}" ]; then
+            mkdir -p signing
+            printf '%s' "${FNPACK_KEY_B64}" | base64 -d > signing/developer.key
+            printf '%s' "${FNPACK_CERT_B64}" | base64 -d > signing/developer.crt
+            chmod 600 signing/developer.key
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "已配置开发者证书，将使用 fnpack 1.3.4 签名打包"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "未配置 FNPACK_KEY_B64 / FNPACK_CERT_B64，产出无签名调试包"
+          fi
+
+      - name: Build FPK
+        env:
+          PAIRDROP_VERSION: ${{ needs.detect.outputs.version }}
+          NODE_VERSION: ${{ env.NODE_VERSION }}
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.fnpack.outputs.signed }}" = "true" ]; then
+            FNPACK_KEY="$PWD/signing/developer.key" FNPACK_CERT="$PWD/signing/developer.crt" \
+              bash scripts/build-fpk.sh ${{ matrix.arch }}
+          else
+            bash scripts/build-fpk.sh ${{ matrix.arch }}
+          fi
+          ls -lh pairdrop-*.fpk pairdrop-*.fpk.sha256
+
+      - name: Clean signing material
+        if: always()
+        run: rm -rf signing
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pairdrop-fpk-${{ matrix.platform }}
+          path: |
+            pairdrop-*.fpk
+            pairdrop-*.fpk.sha256
+          if-no-files-found: error
+
+  publish:
+    name: 更新日志并发布 Release
+    needs: [detect, build]
+    if: >-
+      always() &&
+      needs.detect.outputs.should_build == 'true' &&
+      needs.build.result == 'success' &&
+      (github.event_name == 'schedule' ||
+       startsWith(github.ref, 'refs/tags/') ||
+       (github.event_name == 'workflow_dispatch' && inputs.create_release))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate changelog & release notes
+        env:
+          PKG_VERSION: ${{ needs.detect.outputs.pkg_version }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/update_changelog.py --version "${PKG_VERSION}"
+
+      - name: Commit manifest & changelog
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$(git status --porcelain)" ]; then
+            git add fpk/manifest CHANGELOG.md
+            git commit -m "chore: sync pairdrop ${{ needs.detect.outputs.version }} (fpk ${{ needs.detect.outputs.pkg_version }})"
+            git push origin "HEAD:${{ github.event.repository.default_branch }}"
+          else
+            echo "manifest 与 CHANGELOG 无变化，无需提交"
+          fi
+
+      - name: Create / update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.detect.outputs.pkg_version }}
+          name: PairDrop ${{ needs.detect.outputs.version }} · fnOS FPK
+          body_path: release-notes.md
+          files: |
+            dist/*.fpk
+            dist/*.sha256
+            release-notes.md
